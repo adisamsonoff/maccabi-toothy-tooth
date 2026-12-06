@@ -7,6 +7,7 @@ import urllib.request
 CLINICS = [
     {"name": "תל אביב - מתחם שוק בצלאל", "id": "1"},
     {"name": "רמת השרון", "id": "10"},
+    {"name": "הרצליה", "id": "42"},
 ]
 
 # Number of days ahead to search
