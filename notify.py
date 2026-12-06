@@ -3,15 +3,18 @@ import subprocess
 import urllib.parse
 import urllib.request
 
-# Add as many clinics as you want to monitor
 CLINICS = [
-    {"name": "תל אביב - מתחם שוק בצלאל", "id": "1"},
-    {"name": "רמת השרון", "id": "10"},
-    {"name": "הרצליה", "id": "42"},
+    {"name": "Herzliya", "id": "42"},
 ]
 
-# Number of days ahead to search
 DAYS_AHEAD = 300
+
+# Update this template to match the exact usage in the repo's README.md
+# Examples:
+# "node index.js --clinic {clinic_id} --days {days}"
+# "node index.js -c {clinic_id} -d {days}"
+# "node index.js {clinic_id} {days}"
+COMMAND_TEMPLATE = "node index.js --clinic {clinic_id} --days {days}"
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
@@ -28,8 +31,9 @@ def send_telegram(message: str) -> None:
 
 
 def check_clinic(clinic_name: str, clinic_id: str) -> str | None:
-    # Adjust --clinic / --days if the repo's README uses different flag names
-    command = f"node index.js --clinic {clinic_id} --days {DAYS_AHEAD}"
+    command = COMMAND_TEMPLATE.format(clinic_id=clinic_id, days=DAYS_AHEAD)
+    print(f"[{clinic_name}] Running: {command}")
+
     result = subprocess.run(
         command,
         shell=True,
@@ -37,9 +41,14 @@ def check_clinic(clinic_name: str, clinic_id: str) -> str | None:
         text=True,
     )
     output = (result.stdout or "").strip()
-    print(f"[{clinic_name}] Tool output:", output)
+    errors = (result.stderr or "").strip()
 
-    if not output:
+    print(f"[{clinic_name}] Exit code: {result.returncode}")
+    print(f"[{clinic_name}] STDOUT: {output}")
+    if errors:
+        print(f"[{clinic_name}] STDERR: {errors}")
+
+    if result.returncode != 0 or not output:
         return None
 
     no_slots_phrases = ["no appointments", "not found", "אין תורים", "0 appointments"]
