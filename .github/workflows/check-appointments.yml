@@ -1,0 +1,29 @@
+name: Check MaccabiDent Appointments
+
+on:
+  schedule:
+    # רץ אוטומטית כל 15 דקות
+    - cron: '*/15 * * * *'
+  # מאפשר הרצה ידנית לבדיקה בלחיצת כפתור
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Check appointments and notify
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python3 notify.py
