@@ -7,14 +7,9 @@ CLINICS = [
     {"name": "Herzliya", "id": "42"},
 ]
 
-DAYS_AHEAD = 300
+DAYS_AHEAD = 180
 
-# Update this template to match the exact usage in the repo's README.md
-# Examples:
-# "node index.js --clinic {clinic_id} --days {days}"
-# "node index.js -c {clinic_id} -d {days}"
-# "node index.js {clinic_id} {days}"
-COMMAND_TEMPLATE = "node index.js --clinic {clinic_id} --days {days}"
+COMMAND_TEMPLATE = "npx . -c {clinic_id} -n {days}"
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
@@ -44,9 +39,9 @@ def check_clinic(clinic_name: str, clinic_id: str) -> str | None:
     errors = (result.stderr or "").strip()
 
     print(f"[{clinic_name}] Exit code: {result.returncode}")
-    print(f"[{clinic_name}] STDOUT: {output}")
+    print(f"[{clinic_name}] STDOUT:\n{output}")
     if errors:
-        print(f"[{clinic_name}] STDERR: {errors}")
+        print(f"[{clinic_name}] STDERR:\n{errors}")
 
     if result.returncode != 0 or not output:
         return None
@@ -67,7 +62,7 @@ def main() -> None:
             found_alerts.append(alert)
 
     if not found_alerts:
-        print("No available appointments found across all clinics.")
+        print("Finished check: no appointments returned (or command failed — check logs above).")
         return
 
     alert_text = (
