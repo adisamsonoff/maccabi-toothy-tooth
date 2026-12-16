@@ -8,7 +8,8 @@ import urllib.request
 
 # Add as many clinics as you want to monitor
 CLINICS = [
-    {"name": "הרצליה", "id": "42"},
+    {"name": "שוק בצלאל", "id": "1"},
+    {"name": "רמת השרון", "id": "10"},
 ]
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
