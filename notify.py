@@ -6,10 +6,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-# Add as many clinics as you want to monitor
+# סניפים למעקב
 CLINICS = [
     {"name": "שוק בצלאל", "id": "1"},
     {"name": "רמת השרון", "id": "10"},
+]
+
+# רשימת שינניות מועדפות (ניתן לרשום שם חלקי או מלא, למשל "נטליה").
+# אם משאירים רשימה ריקה [] — הבוט יתריע על כל שיננית פנויה.
+PREFERRED_HYGIENISTS = [
+    "מירי",
+    "רנה",
 ]
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -29,6 +36,17 @@ def send_telegram(message: str) -> None:
     }).encode("utf-8")
     req = urllib.request.Request(url, data=data)
     urllib.request.urlopen(req, timeout=15)
+
+
+def is_preferred_hygienist(doctor_name: str) -> bool:
+    if not PREFERRED_HYGIENISTS:
+        return True
+    normalized_doc = " ".join(doctor_name.split())
+    return any(
+        pref.strip() in normalized_doc
+        for pref in PREFERRED_HYGIENISTS
+        if pref.strip()
+    )
 
 
 def fetch_page(clinic_id: str, page_num: int) -> dict | None:
@@ -114,10 +132,18 @@ def get_all_clinic_slots(clinic_id: str) -> list[str] | None:
 
             t = slot_obj.get("time", time_key)
             inner = slot_obj.get("lines") or []
-            doc = ""
-            if inner and isinstance(inner[0], dict):
-                doc = html.unescape(str(inner[0].get("doctor_name", ""))).strip()
-            slot_strings.append(f"{t} ({doc})" if doc else t)
+
+            matching_docs = []
+            for entry in inner:
+                if not isinstance(entry, dict):
+                    continue
+                doc = html.unescape(str(entry.get("doctor_name", ""))).strip()
+                if is_preferred_hygienist(doc):
+                    matching_docs.append(doc)
+
+            if matching_docs:
+                docs_label = ", ".join(dict.fromkeys(matching_docs))
+                slot_strings.append(f"{t} ({docs_label})" if docs_label else t)
 
         if date_header and slot_strings:
             formatted_days.append(f"• {date_header}: {', '.join(slot_strings)}")
@@ -148,7 +174,7 @@ def main() -> None:
 
         any_success = True
         current_state[cid] = slots
-        print(f"[{cname}] Found {len(slots)} available days.")
+        print(f"[{cname}] Found {len(slots)} matching available days.")
 
         if slots:
             report_sections.append(f"📍 {cname} ({len(slots)} ימים פנויים):\n" + "\n".join(slots))
@@ -161,14 +187,14 @@ def main() -> None:
 
     if report_sections and (FORCE_NOTIFY or current_state != previous_state):
         msg = (
-            "🦷 תורים פנויים לשיננית במכבידנט:\n\n"
+            "🦷 תורים פנויים לשיננית מועדפת במכבידנט:\n\n"
             + "\n\n".join(report_sections)
             + f"\n\nלזימון תור:\n{BOOKING_PAGE}"
         )
         send_telegram(msg)
         print("Telegram alert sent!")
     else:
-        print("No changes in available slots since last check.")
+        print("No changes in matching available slots since last check.")
 
 
 if __name__ == "__main__":
