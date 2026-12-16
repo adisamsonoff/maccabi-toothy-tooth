@@ -2,6 +2,7 @@ import html
 import json
 import os
 import pathlib
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -17,6 +18,11 @@ CLINICS = [
 PREFERRED_HYGIENISTS = [
     "מירי",
     "רנה",
+]
+
+# שינניות לפסילה — כל שם ברשימה הזו יסונן החוצה תמיד
+EXCLUDED_HYGIENISTS = [
+    "אירנה",
 ]
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -38,15 +44,33 @@ def send_telegram(message: str) -> None:
     urllib.request.urlopen(req, timeout=15)
 
 
-def is_preferred_hygienist(doctor_name: str) -> bool:
+def normalize_name(name: str) -> str:
+    # מנקה תווים מיוחדים/גרשיים (כמו ד"ר) ומקיף ברווחים להתאמת מילים שלמות
+    cleaned = re.sub(r"[^א-תa-zA-Z0-9]+", " ", html.unescape(name)).strip()
+    return f" {cleaned} "
+
+
+def matches_any(normalized_doc: str, names_list: list[str]) -> bool:
+    for item in names_list:
+        cleaned_item = re.sub(r"[^א-תa-zA-Z0-9]+", " ", item).strip()
+        if cleaned_item and f" {cleaned_item} " in normalized_doc:
+            return True
+    return False
+
+
+def is_allowed_hygienist(doctor_name: str) -> bool:
+    normalized_doc = normalize_name(doctor_name)
+
+    # 1. פסילה קודמת לכל
+    if EXCLUDED_HYGIENISTS and matches_any(normalized_doc, EXCLUDED_HYGIENISTS):
+        return False
+
+    # 2. אם אין רשימת מועדפות, כל מי שלא נפסלה מאושרת
     if not PREFERRED_HYGIENISTS:
         return True
-    normalized_doc = " ".join(doctor_name.split())
-    return any(
-        pref.strip() in normalized_doc
-        for pref in PREFERRED_HYGIENISTS
-        if pref.strip()
-    )
+
+    # 3. בדיקת התאמה לרשימת המועדפות
+    return matches_any(normalized_doc, PREFERRED_HYGIENISTS)
 
 
 def fetch_page(clinic_id: str, page_num: int) -> dict | None:
@@ -138,7 +162,7 @@ def get_all_clinic_slots(clinic_id: str) -> list[str] | None:
                 if not isinstance(entry, dict):
                     continue
                 doc = html.unescape(str(entry.get("doctor_name", ""))).strip()
-                if is_preferred_hygienist(doc):
+                if is_allowed_hygienist(doc):
                     matching_docs.append(doc)
 
             if matching_docs:
@@ -187,7 +211,7 @@ def main() -> None:
 
     if report_sections and (FORCE_NOTIFY or current_state != previous_state):
         msg = (
-            "🦷 תורים פנויים לשיננית מועדפת במכבידנט:\n\n"
+            "🦷 תורים פנויים לשיננית במכבידנט:\n\n"
             + "\n\n".join(report_sections)
             + f"\n\nלזימון תור:\n{BOOKING_PAGE}"
         )
