@@ -2,9 +2,10 @@ name: Check MaccabiDent Appointments
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    # רץ כל 30 דקות בין 07:00 ל-22:37 שעון ישראל (5-20 UTC)
+    - cron: '7,37 5-20 * * *'
   workflow_dispatch:
-
+  
 permissions:
   contents: write
 
