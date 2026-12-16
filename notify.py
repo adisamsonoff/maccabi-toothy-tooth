@@ -1,25 +1,27 @@
-import datetime
+import html
 import json
 import os
+import pathlib
 import urllib.error
 import urllib.parse
 import urllib.request
 
+# Add as many clinics as you want to monitor
 CLINICS = [
-    {"name": "Herzliya", "id": "42"},
+    {"name": "הרצליה", "id": "42"},
 ]
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
-MACCABI_COOKIE = os.environ.get("MACCABI_COOKIE", "")
-MACCABI_UZLC = os.environ.get("MACCABI_UZLC", "")
+FORCE_NOTIFY = os.environ.get("FORCE_NOTIFY", "0") == "1"
 
 API_URL = "https://maccabi-dent.com/wp-admin/admin-ajax.php"
+STATE_FILE = pathlib.Path("last_seen.json")
+BOOKING_PAGE = "https://maccabi-dent.com/%D7%94%D7%90%D7%96%D7%95%D7%A8-%D7%94%D7%90%D7%99%D7%A9%D7%99/"
 
 
 def send_telegram(message: str) -> None:
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    # Telegram caps a single message at 4096 characters
     data = urllib.parse.urlencode({
         "chat_id": CHAT_ID,
         "text": message[:4000],
@@ -28,131 +30,144 @@ def send_telegram(message: str) -> None:
     urllib.request.urlopen(req, timeout=15)
 
 
-def format_slots(lines: dict) -> list[str]:
-    formatted = []
-    # Sort epoch timestamps chronologically so the earliest appointment is first
-    for epoch_str in sorted(lines.keys(), key=lambda x: int(x) if str(x).isdigit() else 0):
-        date_block = lines[epoch_str]
-        if str(epoch_str).isdigit():
-            dt = datetime.datetime.fromtimestamp(int(epoch_str), tz=datetime.timezone.utc)
-            date_label = dt.strftime("%d/%m/%Y")
-        else:
-            date_label = str(epoch_str)
-
-        times = []
-        if isinstance(date_block, dict):
-            for slot in date_block.values():
-                if isinstance(slot, dict):
-                    t = slot.get("time", "")
-                    inner = slot.get("lines") or []
-                    doc = inner[0].get("doctor_name", "") if inner and isinstance(inner[0], dict) else ""
-                    times.append(f"{t} ({doc})" if doc else t)
-
-        if times:
-            formatted.append(f"• {date_label}: {', '.join(times)}")
-        else:
-            formatted.append(f"• {date_label}")
-
-    return formatted
-
-
-def check_clinic(clinic_name: str, clinic_id: str) -> tuple[str | None, bool]:
+def fetch_page(clinic_id: str, page_num: int) -> dict | None:
     payload = urllib.parse.urlencode({
-        "action": "pz_get_lines",
+        "action": "get_lines",
         "data[macabi_id]": clinic_id,
         "data[service_type]": "hygenist",
         "data[age]": "A",
-        "paged": "1",
+        "paged": str(page_num),
         "selecteddoc": "",
         "getnearby": "false",
         "updateminicalander": "true",
         "specificdate": "",
+        "bday": "1990-01-01",
         "show_video": "",
-        "show_straight_video": "regular",
     }).encode("utf-8")
 
     headers = {
         "Accept": "application/json, text/javascript, */*; q=0.01",
-        "Accept-Language": "en-US,en;q=0.9,he;q=0.8",
+        "Accept-Language": "he-IL,he;q=0.9,en-US;q=0.8,en;q=0.7",
         "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
         "Origin": "https://maccabi-dent.com",
-        "Referer": "https://maccabi-dent.com/%D7%94%D7%90%D7%96%D7%95%D7%A8-%D7%94%D7%90%D7%99%D7%A9%D7%99/%D7%AA%D7%99%D7%90%D7%95%D7%9D-%D7%AA%D7%95%D7%A8/",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36",
+        "Referer": "https://maccabi-dent.com/",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         "X-Requested-With": "XMLHttpRequest",
-        "sec-ch-ua": '"Not-A.Brand";v="99", "Google Chrome";v="157", "Chromium";v="157"',
-        "sec-ch-ua-mobile": "?0",
-        "sec-ch-ua-platform": '"Windows"',
-        "Cookie": MACCABI_COOKIE,
     }
-    if MACCABI_UZLC:
-        headers["uzlc"] = MACCABI_UZLC
 
     req = urllib.request.Request(API_URL, data=payload, headers=headers, method="POST")
-
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
-            status = resp.status
-            raw_body = resp.read().decode("utf-8", errors="replace")
+            raw = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="replace")
-        print(f"[{clinic_name}] HTTP Error {e.code}: {e.reason}")
-        print(f"[{clinic_name}] Full Error Response:\n{err_body[:3000]}")
-        return None, True
+        print(f"[Clinic {clinic_id}] HTTP Error {e.code}: {e.reason}")
+        print(e.read().decode("utf-8", errors="replace")[:1000])
+        return None
     except Exception as e:
-        print(f"[{clinic_name}] Request error: {e}")
-        return None, False
-
-    print(f"[{clinic_name}] HTTP Status: {status}")
-    print(f"[{clinic_name}] Full Response:\n{raw_body[:3000]}")
+        print(f"[Clinic {clinic_id}] Request failed: {e}")
+        return None
 
     try:
-        data = json.loads(raw_body)
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
     except json.JSONDecodeError:
-        print(f"[{clinic_name}] Non-JSON response (WAF block or expired session).")
-        return None, True
+        print(f"[Clinic {clinic_id}] Non-JSON response (possible WAF block): {raw[:300]}")
+        return None
 
-    if not isinstance(data, dict):
-        # WordPress admin-ajax returns "0" or "-1" when session/nonce is invalid
-        print(f"[{clinic_name}] Unexpected response value (likely expired session).")
-        return None, True
 
-    lines = data.get("lines")
-    if isinstance(lines, dict) and lines:
-        slots_list = format_slots(lines)
-        return f"📍 {clinic_name} ({len(slots_list)} ימים פנויים):\n" + "\n".join(slots_list), False
+def get_all_clinic_slots(clinic_id: str) -> list[str] | None:
+    first_page = fetch_page(clinic_id, 1)
+    if not first_page or first_page.get("status") != "success":
+        return None
 
-    return None, False
+    merged_lines = {}
+    if isinstance(first_page.get("lines"), dict):
+        merged_lines.update(first_page["lines"])
+
+    total_pages = min(int(first_page.get("pages") or 1), 5)
+    for page_num in range(2, total_pages + 1):
+        page_data = fetch_page(clinic_id, page_num)
+        if page_data and isinstance(page_data.get("lines"), dict):
+            merged_lines.update(page_data["lines"])
+
+    formatted_days = []
+    for epoch in sorted(merged_lines.keys(), key=lambda x: int(x) if str(x).isdigit() else 0):
+        day_slots = merged_lines[epoch]
+        if not isinstance(day_slots, dict):
+            continue
+
+        date_header = ""
+        slot_strings = []
+
+        for time_key in sorted(day_slots.keys()):
+            slot_obj = day_slots[time_key]
+            if not isinstance(slot_obj, dict):
+                continue
+
+            if not date_header:
+                d = str(slot_obj.get("day", "")).zfill(2)
+                m = str(slot_obj.get("month", "")).zfill(2)
+                y = str(slot_obj.get("year", ""))
+                dayname = html.unescape(str(slot_obj.get("dayname", "")))
+                date_header = f"{d}/{m}/{y} (יום {dayname}')" if dayname else f"{d}/{m}/{y}"
+
+            t = slot_obj.get("time", time_key)
+            inner = slot_obj.get("lines") or []
+            doc = ""
+            if inner and isinstance(inner[0], dict):
+                doc = html.unescape(str(inner[0].get("doctor_name", ""))).strip()
+            slot_strings.append(f"{t} ({doc})" if doc else t)
+
+        if date_header and slot_strings:
+            formatted_days.append(f"• {date_header}: {', '.join(slot_strings)}")
+
+    return formatted_days
 
 
 def main() -> None:
-    if not MACCABI_COOKIE:
-        print("ERROR: MACCABI_COOKIE environment variable is empty!")
-        return
+    previous_state = {}
+    if STATE_FILE.exists():
+        try:
+            previous_state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            previous_state = {}
 
-    found_alerts = []
-    session_expired = False
+    current_state = {}
+    report_sections = []
+    any_success = False
 
     for clinic in CLINICS:
-        alert, expired = check_clinic(clinic["name"], clinic["id"])
-        if alert:
-            found_alerts.append(alert)
-        if expired:
-            session_expired = True
+        cid = clinic["id"]
+        cname = clinic["name"]
+        slots = get_all_clinic_slots(cid)
 
-    if found_alerts:
-        alert_text = (
-            "🦷 כל התורים הפנויים לשיננית במכבידנט:\n\n"
-            + "\n\n".join(found_alerts)
-            + "\n\nלכניסה לאזור האישי:\n"
-            "https://maccabi-dent.com/%D7%94%D7%90%D7%96%D7%95%D7%A8-%D7%94%D7%90%D7%99%D7%A9%D7%99/"
+        if slots is None:
+            print(f"[{cname}] Failed to fetch slots.")
+            continue
+
+        any_success = True
+        current_state[cid] = slots
+        print(f"[{cname}] Found {len(slots)} available days.")
+
+        if slots:
+            report_sections.append(f"📍 {cname} ({len(slots)} ימים פנויים):\n" + "\n".join(slots))
+
+    if not any_success:
+        print("All clinic requests failed (check if GitHub IP is blocked by WAF).")
+        return
+
+    STATE_FILE.write_text(json.dumps(current_state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    if report_sections and (FORCE_NOTIFY or current_state != previous_state):
+        msg = (
+            "🦷 תורים פנויים לשיננית במכבידנט:\n\n"
+            + "\n\n".join(report_sections)
+            + f"\n\nלזימון תור:\n{BOOKING_PAGE}"
         )
-        send_telegram(alert_text)
+        send_telegram(msg)
         print("Telegram alert sent!")
-    elif session_expired:
-        send_telegram("⚠️ הסשן במכבידנט פג תוקף או נחסם — יש להתחבר מחדש ולעדכן את MACCABI_COOKIE.")
-        print("Sent session expired alert.")
     else:
-        print("Finished check: 0 appointments available.")
+        print("No changes in available slots since last check.")
 
 
 if __name__ == "__main__":
